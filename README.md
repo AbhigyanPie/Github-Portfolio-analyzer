@@ -11,7 +11,7 @@
 
 ## 🎬 Demo
 
-> 📹 **[Watch the live demo →](YOUR_SCREEN_RECORDING_LINK_HERE)**
+> 📹 **[Watch the live →]([https://github-portfolio-analyzer-five.vercel.app/])**
 
 <!-- Replace the link above with your actual screen recording URL -->
 <!-- You can also embed a gif: -->
