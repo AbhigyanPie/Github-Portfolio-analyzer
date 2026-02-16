@@ -1,10 +1,8 @@
-// import { useState, useRef } from "react";
-import React from "react";
-import { useState, useEffect, useRef } from "react";
-
+import { useState, useRef } from "react";
 
 const API = "https://api.github.com";
 
+// ── UI Components ──
 
 const Spinner = () => (
   <div style={{ display: "flex", justifyContent: "center", padding: "48px 0" }}>
@@ -89,16 +87,21 @@ async function fetchProfile(username) {
       // Languages
       try {
         const res = await fetch(`${API}/repos/${username}/${repo.name}/languages`, { headers });
-        if (res.ok) detail.languages = await res.json();
+        if (res.ok) {
+          const langs = await res.json();
+          if (langs && typeof langs === "object" && !Array.isArray(langs)) detail.languages = langs;
+        }
       } catch {}
 
-      // Recent commits (for commit message quality)
+      // Recent commits (for commit message quality) — 409 = empty repo, 404 = no access
       try {
         const res = await fetch(`${API}/repos/${username}/${repo.name}/commits?per_page=20`, { headers });
         if (res.ok) {
           const commits = await res.json();
-          detail.recentCommits = commits;
-          detail.commitMessages = commits.map((c) => c.commit?.message || "").filter(Boolean);
+          if (Array.isArray(commits)) {
+            detail.recentCommits = commits;
+            detail.commitMessages = commits.map((c) => c.commit?.message || "").filter(Boolean);
+          }
         }
       } catch {}
 
@@ -236,7 +239,7 @@ function computeScores(data) {
   //    Good signals: descriptive messages, consistent style, atomic commits
   //    Red flags: "fix", "update", "asdf", single-word commits
   // ════════════════════════════════════════════════
-  const allCommitMessages = repoDetails.flatMap((r) => r.commitMessages);
+  const allCommitMessages = repoDetails.flatMap((r) => r.commitMessages || []);
   let commitScore = 0;
 
   if (allCommitMessages.length > 0) {
@@ -258,7 +261,7 @@ function computeScores(data) {
     else if (conventionalCount > 0) commitScore += 8;
 
     // Commit frequency across repos
-    const totalCommits = repoDetails.reduce((s, r) => s + r.recentCommits.length, 0);
+    const totalCommits = repoDetails.reduce((s, r) => s + (r.recentCommits || []).length, 0);
     commitScore += Math.min(totalCommits * 1.5, 25);
 
     // Atomic commits (not 1 giant commit per repo)
@@ -269,7 +272,7 @@ function computeScores(data) {
     else commitScore -= 5; // red flag: 1 commit repos
 
     // Penalty for "Initial commit" only repos
-    const singleCommitRepos = repoDetails.filter((r) => r.recentCommits.length <= 1).length;
+    const singleCommitRepos = repoDetails.filter((r) => (r.recentCommits || []).length <= 1).length;
     commitScore -= singleCommitRepos * 3;
   }
 
@@ -518,10 +521,10 @@ function computeScores(data) {
 async function getAI(data, scores) {
   const { user, repoDetails } = data;
   const repoSummaries = repoDetails.slice(0, 6).map((r) =>
-    `- ${r.name}: ${r.description || "no desc"} | ⭐${r.stargazers_count} | Lang: ${Object.keys(r.languages).join(",")} | README: ${r.readmeLength} chars | Topics: ${(r.topics || []).join(",") || "none"} | Commits: ${r.recentCommits.length} | Homepage: ${r.homepage || "none"}`
+    `- ${r.name}: ${r.description || "no desc"} | ⭐${r.stargazers_count} | Lang: ${Object.keys(r.languages).join(",") || "none"} | README: ${r.readmeLength} chars | Topics: ${(r.topics || []).join(",") || "none"} | Commits: ${(r.recentCommits || []).length} | Homepage: ${r.homepage || "none"}`
   ).join("\n");
 
-  const commitSamples = repoDetails.flatMap((r) => r.commitMessages.slice(0, 3)).slice(0, 10).join("\n  ");
+  const commitSamples = repoDetails.flatMap((r) => (r.commitMessages || []).slice(0, 3)).slice(0, 10).join("\n  ");
 
   const prompt = `You are a senior tech recruiter at a FAANG company. You've reviewed 1000s of GitHub profiles. Analyze this developer's profile and give brutally honest, specific feedback.
 
@@ -537,12 +540,12 @@ TOP REPOS:
 ${repoSummaries}
 
 SAMPLE COMMIT MESSAGES:
-  ${commitSamples}
+  ${commitSamples || "none available"}
 
 STATS: ${scores.stats.originalRepos} original repos, ${scores.stats.forkedRepos} forked, ${scores.stats.totalStars} stars, ${scores.stats.langCount} languages, ${scores.stats.activeWeeks} active weeks in 90d, ${scores.stats.maxStreak} day streak, ${scores.stats.commitMessageQuality}% good commit messages
 
-RED FLAGS DETECTED: ${scores.redFlags.join(" | ")}
-STRENGTHS DETECTED: ${scores.strengths.join(" | ")}
+RED FLAGS DETECTED: ${scores.redFlags.join(" | ") || "none"}
+STRENGTHS DETECTED: ${scores.strengths.join(" | ") || "none"}
 
 Respond ONLY in this JSON format, no markdown no backticks:
 {
@@ -550,30 +553,106 @@ Respond ONLY in this JSON format, no markdown no backticks:
   "recruiterImpression": "What goes through a recruiter's mind in 30 seconds viewing this profile (2-3 sentences)",
   "topPriority": "The single most impactful thing to fix right now",
   "recommendations": [
-    {"title": "Short title", "detail": "Specific, actionable step referencing actual repos/issues", "priority": "high|medium|low", "impact": "What changes after doing this"},
-    {"title": "Short title", "detail": "Specific step", "priority": "high|medium|low", "impact": "What changes"},
-    {"title": "Short title", "detail": "Specific step", "priority": "high|medium|low", "impact": "What changes"},
-    {"title": "Short title", "detail": "Specific step", "priority": "high|medium|low", "impact": "What changes"},
-    {"title": "Short title", "detail": "Specific step", "priority": "high|medium|low", "impact": "What changes"}
+    {"title": "Short title", "detail": "Specific, actionable step referencing actual repos/issues", "priority": "high", "impact": "What changes after doing this"},
+    {"title": "Short title", "detail": "Specific step", "priority": "high", "impact": "What changes"},
+    {"title": "Short title", "detail": "Specific step", "priority": "medium", "impact": "What changes"},
+    {"title": "Short title", "detail": "Specific step", "priority": "medium", "impact": "What changes"},
+    {"title": "Short title", "detail": "Specific step", "priority": "low", "impact": "What changes"}
   ],
   "reposToPin": ["repo1", "repo2", "repo3"],
   "reposToArchive": ["repo1"],
   "weeklyPlan": "A 2-week plan to improve this profile score by 15-20 points"
 }`;
 
-  try {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "claude-sonnet-4-20250514", max_tokens: 1000, messages: [{ role: "user", content: prompt }] }),
-    });
-    const result = await res.json();
-    const text = result.content.map((b) => b.text || "").filter(Boolean).join("");
-    return JSON.parse(text.replace(/```json|```/g, "").trim());
-  } catch (err) {
-    console.error("AI error:", err);
-    return null;
+  // Try direct call first (works in Claude artifacts), then CORS proxy, then skip
+  const endpoints = [
+    "https://api.anthropic.com/v1/messages",
+    "https://corsproxy.io/?url=https://api.anthropic.com/v1/messages",
+  ];
+
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "claude-sonnet-4-20250514", max_tokens: 1000, messages: [{ role: "user", content: prompt }] }),
+      });
+      if (!res.ok) continue;
+      const result = await res.json();
+      const text = (result.content || []).map((b) => b.text || "").filter(Boolean).join("");
+      if (!text) continue;
+      return JSON.parse(text.replace(/```json|```/g, "").trim());
+    } catch (err) {
+      console.warn(`AI endpoint failed (${endpoint}):`, err.message);
+      continue;
+    }
   }
+
+  // If all endpoints fail, return a generated fallback based on scores
+  return generateFallbackAI(data, scores);
+}
+
+function generateFallbackAI(data, scores) {
+  const { user, repoDetails } = data;
+  const s = scores;
+
+  const verdicts = {
+    high: "Solid profile with good fundamentals — a few targeted improvements would make this recruiter-ready.",
+    mid: "Profile shows potential but has gaps that would cause recruiters to pass. Fixable in 1-2 weeks.",
+    low: "Profile needs significant work before it's ready for recruiter evaluation. Focus on README quality and consistency.",
+  };
+
+  const recs = [];
+
+  if (s.documentation < 50) {
+    const worstReadme = s.readmeAnalysis.sort((a, b) => a.score - b.score)[0];
+    recs.push({ title: "Fix READMEs immediately", detail: `Start with '${worstReadme?.repo || "your top repo"}' — add installation steps, screenshots, tech stack, and a live demo link. This is the #1 thing recruiters check.`, priority: "high", impact: "Documentation score jumps 20-30 points" });
+  }
+
+  if (s.activity < 40) {
+    recs.push({ title: "Build a commit streak", detail: "Make at least 1 meaningful commit every day for the next 14 days. Even small improvements to existing projects count.", priority: "high", impact: "Activity score improves and green squares build recruiter confidence" });
+  }
+
+  if (s.commitQuality < 50) {
+    recs.push({ title: "Write better commit messages", detail: "Use format: 'feat: add user auth flow' or 'fix: resolve API timeout on large datasets'. Never commit with just 'fix' or 'update'.", priority: "medium", impact: "Shows professional engineering habits" });
+  }
+
+  if (s.profile < 60) {
+    const missing = [];
+    if (!s.profileChecks.hasBio) missing.push("bio");
+    if (!s.profileChecks.hasWebsite) missing.push("portfolio link");
+    if (!s.profileChecks.hasLocation) missing.push("location");
+    recs.push({ title: "Complete your profile", detail: `Add: ${missing.join(", ")}. Recruiters skip incomplete profiles.`, priority: "high", impact: "First impression goes from amateur to professional" });
+  }
+
+  if (s.repoOrganization < 50) {
+    recs.push({ title: "Clean up repo organization", detail: "Add descriptions to all repos, add topic tags, archive empty/abandoned repos, and set homepage URLs for deployed projects.", priority: "medium", impact: "Profile looks intentional instead of messy" });
+  }
+
+  // Fill to 5
+  while (recs.length < 5) {
+    recs.push({ title: "Add a standout project", detail: "Build one project that solves a real problem, deploy it, write a thorough README with screenshots, and pin it.", priority: "low", impact: "Gives recruiters something impressive to talk about in interviews" });
+    if (recs.length < 5) recs.push({ title: "Engage with open source", detail: "Find a project you use and submit a PR — even fixing a typo in docs counts. It shows collaboration skills.", priority: "low", impact: "Demonstrates you can work in real codebases with others" });
+  }
+
+  const topRepos = repoDetails.sort((a, b) => b.stargazers_count - a.stargazers_count).slice(0, 3).map((r) => r.name);
+  const emptyRepos = repoDetails.filter((r) => (r.recentCommits || []).length <= 1 && r.stargazers_count === 0).slice(0, 2).map((r) => r.name);
+
+  return {
+    verdict: s.overall >= 65 ? verdicts.high : s.overall >= 35 ? verdicts.mid : verdicts.low,
+    recruiterImpression: s.overall >= 65
+      ? `Profile has substance. A recruiter would note the ${s.stats.langCount} languages and ${s.stats.originalRepos} original repos. ${s.documentation >= 50 ? "README quality is decent." : "But weak READMEs would raise concerns."}`
+      : `A recruiter would spend about 10 seconds here. ${s.documentation < 40 ? "Missing READMEs are the first thing they'd notice." : ""} ${s.activity < 40 ? "Sparse activity graph suggests this isn't someone who codes regularly." : ""} Needs work before sharing with hiring managers.`,
+    topPriority: s.documentation < 50
+      ? "Write proper READMEs for your top 3 repos with screenshots, setup instructions, and live demo links."
+      : s.activity < 40
+      ? "Start committing daily — even small improvements. Build a visible streak."
+      : "Polish your best repos and pin them to your profile.",
+    recommendations: recs.slice(0, 5),
+    reposToPin: topRepos,
+    reposToArchive: emptyRepos,
+    weeklyPlan: `Week 1: Fix READMEs for top 3 repos (add screenshots, setup guide, live links). Complete your profile bio and links. Start daily commits.\nWeek 2: Add descriptions and topics to all repos. Archive empty repos. Write one blog post or detailed project writeup. Your score should improve 15-20 points.`,
+  };
 }
 
 // ── Main App ──
@@ -790,10 +869,10 @@ export default function App() {
                       <span style={{ fontSize: 12, fontWeight: 600, fontFamily: "'JetBrains Mono',monospace", color: "#22d3ee" }}>{r.repo}</span>
                       <span style={{ fontSize: 11, fontFamily: "'JetBrains Mono',monospace", color: r.score >= 50 ? "#34d399" : r.score >= 25 ? "#facc15" : "#f87171" }}>{r.score}/100</span>
                     </div>
-                    {r.issues.slice(0, 2).map((issue, i) => (
+                    {(r.issues || []).slice(0, 2).map((issue, i) => (
                       <div key={i} style={{ fontSize: 10, color: "rgba(248,113,113,0.7)", marginTop: 2 }}>✕ {issue}</div>
                     ))}
-                    {r.strengths.slice(0, 2).map((s, i) => (
+                    {(r.strengths || []).slice(0, 2).map((s, i) => (
                       <div key={i} style={{ fontSize: 10, color: "rgba(52,211,153,0.7)", marginTop: 2 }}>✓ {s}</div>
                     ))}
                   </div>
